@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class DeliveryStatus(str, Enum):
@@ -27,7 +27,22 @@ class Delivery(BaseModel):
     progress_pct: float = Field(ge=0, le=100)
 
     event_timestamp: datetime
+    model_config = ConfigDict(
+    from_attributes=True)
 
+class DeliveryEvent(BaseModel):
+
+    model_config = ConfigDict(
+        from_attributes=True
+    )
+
+    event_id: str
+    delivery_id: str
+    latitude: float
+    longitude: float
+    status: DeliveryStatus
+    progress_pct: float
+    event_timestamp: datetime
 
 class LocationUpdate(BaseModel):
 

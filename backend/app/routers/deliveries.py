@@ -1,9 +1,20 @@
-from datetime import datetime, timezone
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Depends
+)
 
-from fastapi import APIRouter, HTTPException
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
-from ..models import Delivery, LocationUpdate
-from ..repository import deliveries, event_history
+from ..database import get_db
+from ..models import (
+    Delivery,
+    LocationUpdate,
+    DeliveryEvent
+)
+
+from .. import repository
 
 
 router = APIRouter(
@@ -12,29 +23,50 @@ router = APIRouter(
 )
 
 
-@router.get("/", response_model=list[Delivery])
-def get_deliveries():
+def require_delivery(
+    db: Session,
+    delivery_id: str
+):
 
-    return list(deliveries.values())
+    delivery = repository.find_delivery(
+        db,
+        delivery_id
+    )
 
-
-@router.get("/{delivery_id}", response_model=Delivery)
-def get_delivery(delivery_id: str):
-
-    if delivery_id not in deliveries:
+    if delivery is None:
 
         raise HTTPException(
             status_code=404,
             detail="Delivery not found"
         )
 
-    return deliveries[delivery_id]
+    return delivery
+
+
+@router.get("/", response_model=list[Delivery])
+def get_deliveries(
+    db: Session = Depends(get_db)
+):
+
+    return repository.list_deliveries(db)
+
+
+@router.get("/{delivery_id}", response_model=Delivery)
+def get_delivery(
+    delivery_id: str,
+    db: Session = Depends(get_db)
+):
+
+    return require_delivery(db, delivery_id)
 
 
 @router.get("/{delivery_id}/location")
-def get_location(delivery_id: str):
+def get_location(
+    delivery_id: str,
+    db: Session = Depends(get_db)
+):
 
-    delivery = get_delivery(delivery_id)
+    delivery = require_delivery(db, delivery_id)
 
     return {
         "delivery_id": delivery.delivery_id,
@@ -48,60 +80,72 @@ def get_location(delivery_id: str):
 
 @router.get(
     "/{delivery_id}/history",
-    response_model=list[Delivery]
+    response_model=list[DeliveryEvent]
 )
-def get_history(delivery_id: str):
+def get_history(
+    delivery_id: str,
+    db: Session = Depends(get_db)
+):
 
-    get_delivery(delivery_id)
+    require_delivery(db, delivery_id)
 
-    return event_history[delivery_id]
+    return repository.get_history(
+        db,
+        delivery_id
+    )
+
 
 @router.post(
     "/",
     response_model=Delivery,
     status_code=201
 )
-def create_delivery(delivery: Delivery):
+def create_delivery(
+    delivery: Delivery,
+    db: Session = Depends(get_db)
+):
 
-    if delivery.delivery_id in deliveries:
+    if repository.find_delivery(
+        db,
+        delivery.delivery_id
+    ):
 
         raise HTTPException(
             status_code=409,
             detail="Delivery already exists"
         )
 
-    deliveries[delivery.delivery_id] = delivery
+    try:
 
-    event_history[delivery.delivery_id] = [
-        delivery.model_copy(deep=True)
-    ]
+        return repository.create_delivery(
+            db,
+            delivery
+        )
 
-    return delivery
+    except IntegrityError:
+
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="Delivery conflicts with database constraints"
+        )
+
+
 @router.patch(
     "/{delivery_id}/location",
     response_model=Delivery
 )
 def update_location(
     delivery_id: str,
-    update: LocationUpdate
+    update: LocationUpdate,
+    db: Session = Depends(get_db)
 ):
 
-    delivery = get_delivery(delivery_id)
+    delivery = require_delivery(db, delivery_id)
 
-    updated_delivery = delivery.model_copy(
-        update={
-            "latitude": update.latitude,
-            "longitude": update.longitude,
-            "status": update.status,
-            "progress_pct": update.progress_pct,
-            "event_timestamp": datetime.now(timezone.utc)
-        }
+    return repository.update_location(
+        db,
+        delivery,
+        update
     )
-
-    deliveries[delivery_id] = updated_delivery
-
-    event_history[delivery_id].append(
-        updated_delivery.model_copy(deep=True)
-    )
-
-    return updated_delivery

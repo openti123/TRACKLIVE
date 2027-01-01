@@ -73,3 +73,57 @@ def test_invalid_progress():
     )
 
     assert response.status_code == 422
+
+def test_database_health():
+
+    response = client.get("/health/database")
+
+    assert response.status_code == 200
+
+    assert response.json()["database"] == "connected"
+
+
+def test_location_persistence():
+
+    response = client.patch(
+        "/deliveries/DEL-00001/location",
+        json={
+            "latitude": 48.48,
+            "longitude": 12.02,
+            "status": "IN_TRANSIT",
+            "progress_pct": 80
+        }
+    )
+
+    assert response.status_code == 200
+
+    result = client.get(
+        "/deliveries/DEL-00001/location"
+    )
+
+    assert result.status_code == 200
+
+    assert result.json()["progress_pct"] == 80
+
+
+def test_event_history():
+
+    client.patch(
+        "/deliveries/DEL-00001/location",
+        json={
+            "latitude": 48.48,
+            "longitude": 12.02,
+            "status": "IN_TRANSIT",
+            "progress_pct": 80
+        }
+    )
+
+    response = client.get(
+        "/deliveries/DEL-00001/history"
+    )
+
+    assert response.status_code == 200
+
+    assert len(response.json()) == 1
+
+    assert response.json()[0]["progress_pct"] == 80

@@ -1,37 +1,109 @@
 from datetime import datetime, timezone
 
-from .models import Delivery, DeliveryStatus
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .db_models import DeliveryDB, DeliveryEventDB
+from .models import Delivery, LocationUpdate
 
 
-deliveries: dict[str, Delivery] = {
+def list_deliveries(db: Session):
 
-    "DEL-00001": Delivery(
-        delivery_id="DEL-00001",
-        driver_id="DRV-001",
-        pickup_city="Munich",
-        destination_city="Landshut",
-        latitude=48.3500,
-        longitude=11.8500,
-        status=DeliveryStatus.IN_TRANSIT,
-        progress_pct=45,
-        event_timestamp=datetime.now(timezone.utc)
-    ),
-
-    "DEL-00002": Delivery(
-        delivery_id="DEL-00002",
-        driver_id="DRV-002",
-        pickup_city="Freising",
-        destination_city="Regensburg",
-        latitude=48.4000,
-        longitude=11.7500,
-        status=DeliveryStatus.PICKED_UP,
-        progress_pct=0,
-        event_timestamp=datetime.now(timezone.utc)
+    statement = select(DeliveryDB).order_by(
+        DeliveryDB.delivery_id
     )
-}
+
+    return db.scalars(statement).all()
 
 
-event_history: dict[str, list[Delivery]] = {
-    delivery_id: [delivery.model_copy(deep=True)]
-    for delivery_id, delivery in deliveries.items()
-}
+def find_delivery(
+    db: Session,
+    delivery_id: str
+):
+
+    return db.get(
+        DeliveryDB,
+        delivery_id
+    )
+
+
+def add_event(
+    db: Session,
+    delivery: DeliveryDB
+):
+
+    event = DeliveryEventDB(
+        delivery_id=delivery.delivery_id,
+        latitude=delivery.latitude,
+        longitude=delivery.longitude,
+        status=delivery.status,
+        progress_pct=delivery.progress_pct,
+        event_timestamp=delivery.event_timestamp
+    )
+
+    db.add(event)
+
+
+def create_delivery(
+    db: Session,
+    delivery: Delivery
+):
+
+    record = DeliveryDB(
+        **delivery.model_dump()
+    )
+
+    db.add(record)
+    db.flush()
+
+    add_event(db, record)
+
+    db.commit()
+
+    db.refresh(record)
+
+    return record
+
+
+def update_location(
+    db: Session,
+    delivery: DeliveryDB,
+    update: LocationUpdate
+):
+
+    delivery.latitude = update.latitude
+    delivery.longitude = update.longitude
+    delivery.status = update.status.value
+    delivery.progress_pct = update.progress_pct
+
+    delivery.event_timestamp = datetime.now(
+        timezone.utc
+    )
+
+    add_event(db, delivery)
+
+    db.commit()
+
+    db.refresh(delivery)
+
+    return delivery
+
+
+def get_history(
+    db: Session,
+    delivery_id: str
+):
+
+    statement = (
+        select(DeliveryEventDB)
+        .where(
+            DeliveryEventDB.delivery_id
+            == delivery_id
+        )
+        .order_by(
+            DeliveryEventDB.event_timestamp,
+            DeliveryEventDB.event_id
+        )
+    )
+
+    return db.scalars(statement).all()
